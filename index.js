@@ -4,9 +4,19 @@ require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 const express = require('express');
 const cors = require('cors');
 const prisma = require('./db');
+const { bootstrapAdmin } = require('./utils/adminBootstrap');
 
 const app = express();
-app.use(cors());
+const allowedOrigins = process.env.FRONTEND_ORIGIN
+  ? process.env.FRONTEND_ORIGIN.split(',').map((o) => o.trim())
+  : ['http://localhost:5173', 'http://127.0.0.1:5173'];
+
+app.use(
+  cors({
+    origin: allowedOrigins,
+    credentials: true,
+  })
+);
 app.use(express.json());
 
 app.get('/api/health', async (req, res) => {
@@ -26,6 +36,12 @@ app.use('/api/auth', require('./routes/auth.routes'));
 app.use('/api', require('./routes/flights.routes'));
 app.use('/api', require('./routes/seats.routes'));
 app.use('/api', require('./routes/admin.routes'));
+app.use('/api', require('./routes/bookings.routes'));
+app.use('/api', require('./routes/payments.routes'));
+app.use('/api', require('./routes/checkin.routes'));
+app.use('/api', require('./routes/analytics.routes'));
+app.use('/api', require('./routes/disruptions.routes'));
+app.use('/api', require('./routes/tickets.routes'));
 
 app.use((err, req, res, next) => {
   console.error(err);
@@ -33,5 +49,36 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 4000;
-if (require.main === module) app.listen(PORT, () => console.log(`SkyBook backend running on http://localhost:${PORT}`));
+const BOOTSTRAP_TIMEOUT_MS = 8000;
+
+async function startServer() {
+  let timer;
+  try {
+    await Promise.race([
+      bootstrapAdmin(),
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          console.warn(
+            `Admin bootstrap timed out after ${BOOTSTRAP_TIMEOUT_MS}ms; continuing server startup.`
+          );
+          resolve();
+        }, BOOTSTRAP_TIMEOUT_MS);
+        timer.unref();
+      }),
+    ]);
+  } catch (err) {
+    console.error('Unexpected admin bootstrap error:', err);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  app.listen(PORT, () =>
+    console.log(`SkyBook backend running on http://localhost:${PORT}`)
+  );
+}
+
+if (require.main === module) {
+  startServer();
+}
+
 module.exports = app;

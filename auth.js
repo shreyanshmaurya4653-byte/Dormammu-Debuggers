@@ -2,8 +2,11 @@ const jwt = require('jsonwebtoken');
 const { UserRole } = require('@prisma/client');
 const prisma = require('../db');
 
-const getJwtSecret = () =>
-  process.env.JWT_SECRET || 'skybook-dev-jwt-secret-change-in-production';
+const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) throw new Error('JWT_SECRET must be configured with at least 32 characters.');
+  return secret;
+};
 
 function signToken(user, options = {}) {
   return jwt.sign(

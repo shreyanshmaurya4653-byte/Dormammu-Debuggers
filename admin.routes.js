@@ -194,28 +194,25 @@ router.post('/admin/flights', async (req, res, next) => {
 router.patch('/admin/flights/:id/cancel', async (req, res, next) => {
   try {
     const { id } = req.params;
-    if (!UUID_REGEX.test(id)) {
-      return res.status(400).json({ error: 'Invalid flight ID format' });
-    }
-
-    const existing = await prisma.flight.findUnique({
-      where: { id },
-      select: { id: true, status: true },
+    if (!UUID_REGEX.test(id)) return res.status(400).json({ error: 'Invalid flight ID format' });
+    const outcome = await prisma.$transaction(async (tx) => {
+      const flight = await tx.flight.findUnique({ where: { id }, include: { route: true } });
+      if (!flight) return null;
+      await tx.flight.update({ where: { id }, data: { status: FlightStatus.CANCELLED } });
+      const affected = await tx.booking.findMany({ where: { flightId: id, status: 'CONFIRMED' } });
+      const offers = [];
+      for (const booking of affected) {
+        const alternative = await tx.flight.findFirst({
+          where: { id: { not: id }, routeId: flight.routeId, status: { not: FlightStatus.CANCELLED }, departureTime: { gt: new Date() }, availableSeats: { gte: 1 } },
+          orderBy: { departureTime: 'asc' }
+        });
+        offers.push(await tx.disruptionOffer.create({ data: { bookingId: booking.id, originalFlightId: id, alternativeFlightId: alternative?.id || null, status: 'PENDING' } }));
+      }
+      return { affectedBookings: affected.length, offers };
     });
-
-    if (!existing) {
-      return res.status(404).json({ error: 'Flight not found' });
-    }
-
-    const updated = await prisma.flight.update({
-      where: { id },
-      data: { status: FlightStatus.CANCELLED },
-    });
-
-    return res.json(updated);
-  } catch (err) {
-    return next(err);
-  }
+    if (!outcome) return res.status(404).json({ error: 'Flight not found' });
+    return res.json({ flightId: id, status: FlightStatus.CANCELLED, ...outcome });
+  } catch (err) { return next(err); }
 });
 
 module.exports = router;
