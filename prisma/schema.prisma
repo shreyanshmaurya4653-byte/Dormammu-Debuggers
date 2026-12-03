@@ -1,0 +1,276 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS ====================
+
+enum UserRole {
+  PASSENGER
+  ADMIN
+}
+
+enum FlightStatus {
+  SCHEDULED
+  BOARDING
+  DEPARTED
+  IN_AIR
+  LANDED
+  DELAYED
+  CANCELLED
+}
+
+enum CabinClass {
+  ECONOMY
+  PREMIUM_ECONOMY
+  BUSINESS
+  FIRST
+}
+
+enum SeatStatus {
+  AVAILABLE
+  LOCKED
+  BOOKED
+  BLOCKED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum RefundStatus {
+  INITIATED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+// ==================== MODELS ====================
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash")
+  fullName     String   @map("full_name") @db.VarChar(150)
+  phone        String?  @db.VarChar(20)
+  role         UserRole @default(PASSENGER)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  bookings Booking[]
+
+  @@map("users")
+}
+
+model Airport {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(10)
+  name      String   @db.VarChar(200)
+  city      String   @db.VarChar(100)
+  country   String   @default("India") @db.VarChar(100)
+  timezone  String?  @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  departingRoutes Route[] @relation("OriginAirport")
+  arrivingRoutes  Route[] @relation("DestinationAirport")
+
+  @@index([city])
+  @@map("airports")
+}
+
+model Airline {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(10)
+  name      String   @db.VarChar(150)
+  logoUrl   String?  @map("logo_url")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  flights Flight[]
+
+  @@map("airlines")
+}
+
+model Route {
+  id                       String   @id @default(uuid()) @db.Uuid
+  originAirportId          String   @map("origin_airport_id") @db.Uuid
+  destinationAirportId     String   @map("destination_airport_id") @db.Uuid
+  distanceKm               Int?     @map("distance_km")
+  estimatedDurationMinutes Int?     @map("estimated_duration_minutes")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  originAirport      Airport  @relation("OriginAirport", fields: [originAirportId], references: [id], onDelete: Restrict)
+  destinationAirport Airport  @relation("DestinationAirport", fields: [destinationAirportId], references: [id], onDelete: Restrict)
+  flights            Flight[]
+
+  @@unique([originAirportId, destinationAirportId])
+  @@index([originAirportId])
+  @@index([destinationAirportId])
+  @@map("routes")
+}
+
+model Flight {
+  id                 String       @id @default(uuid()) @db.Uuid
+  airlineId          String       @map("airline_id") @db.Uuid
+  routeId            String       @map("route_id") @db.Uuid
+  flightNumber       String       @map("flight_number") @db.VarChar(20)
+  departureTime      DateTime     @map("departure_time")
+  arrivalTime        DateTime     @map("arrival_time")
+  baseFare           Decimal      @map("base_fare") @db.Decimal(10, 2)
+  taxes              Decimal      @default(0) @db.Decimal(10, 2)
+  economyFare        Decimal?     @map("economy_fare") @db.Decimal(10, 2)
+  premiumEconomyFare Decimal?     @map("premium_economy_fare") @db.Decimal(10, 2)
+  businessFare       Decimal?     @map("business_fare") @db.Decimal(10, 2)
+  firstClassFare     Decimal?     @map("first_class_fare") @db.Decimal(10, 2)
+  stops              Int          @default(0)
+  status             FlightStatus @default(SCHEDULED)
+  totalSeats         Int          @map("total_seats")
+  availableSeats     Int          @map("available_seats")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
+
+  airline  Airline   @relation(fields: [airlineId], references: [id], onDelete: Restrict)
+  route    Route     @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  seats    Seat[]
+  bookings Booking[]
+
+  @@unique([airlineId, flightNumber, departureTime])
+  @@index([routeId, departureTime, status])
+  @@index([departureTime])
+  @@index([airlineId])
+  @@index([status])
+  @@map("flights")
+}
+
+model Seat {
+  id             String     @id @default(uuid()) @db.Uuid
+  flightId       String     @map("flight_id") @db.Uuid
+  seatNumber     String     @map("seat_number") @db.VarChar(10)
+  cabinClass     CabinClass @default(ECONOMY) @map("cabin_class")
+  status         SeatStatus @default(AVAILABLE)
+  price          Decimal?   @db.Decimal(10, 2)
+  version        Int        @default(0)
+  lockedUntil    DateTime?  @map("locked_until")
+  lockedByUserId String?    @map("locked_by_user_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  flight     Flight      @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  passengers Passenger[]
+
+  @@unique([flightId, seatNumber])
+  @@index([flightId, status])
+  @@index([flightId, cabinClass, status])
+  @@map("seats")
+}
+
+model Booking {
+  id           String        @id @default(uuid()) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
+  flightId     String        @map("flight_id") @db.Uuid
+  pnr          String        @unique @db.VarChar(12)
+  status       BookingStatus @default(PENDING)
+  cabinClass   CabinClass    @default(ECONOMY) @map("cabin_class")
+  totalFare    Decimal       @map("total_fare") @db.Decimal(10, 2)
+  contactEmail String?       @map("contact_email") @db.VarChar(255)
+  contactPhone String?       @map("contact_phone") @db.VarChar(20)
+  bookedAt     DateTime      @default(now()) @map("booked_at")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  flight     Flight      @relation(fields: [flightId], references: [id], onDelete: Restrict)
+  passengers Passenger[]
+  payments   Payment[]
+  refunds    Refund[]
+
+  @@index([userId])
+  @@index([flightId])
+  @@index([status])
+  @@index([bookedAt])
+  @@map("bookings")
+}
+
+model Passenger {
+  id             String   @id @default(uuid()) @db.Uuid
+  bookingId      String   @map("booking_id") @db.Uuid
+  seatId         String?  @map("seat_id") @db.Uuid
+  firstName      String   @map("first_name") @db.VarChar(100)
+  lastName       String   @map("last_name") @db.VarChar(100)
+  age            Int?
+  gender         String?  @db.VarChar(20)
+  passportNumber String?  @map("passport_number") @db.VarChar(30)
+  nationality    String?  @db.VarChar(60)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seat    Seat?   @relation(fields: [seatId], references: [id], onDelete: SetNull)
+
+  @@unique([bookingId, seatId])
+  @@index([bookingId])
+  @@index([seatId])
+  @@map("passengers")
+}
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  bookingId         String        @map("booking_id") @db.Uuid
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("INR") @db.VarChar(3)
+  status            PaymentStatus @default(PENDING)
+  razorpayOrderId   String?       @unique @map("razorpay_order_id") @db.VarChar(100)
+  razorpayPaymentId String?       @unique @map("razorpay_payment_id") @db.VarChar(100)
+  razorpaySignature String?       @map("razorpay_signature") @db.VarChar(255)
+  paymentMethod     String?       @map("payment_method") @db.VarChar(50)
+  failureReason     String?       @map("failure_reason")
+  paidAt            DateTime?     @map("paid_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  refunds Refund[]
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("payments")
+}
+
+model Refund {
+  id               String       @id @default(uuid()) @db.Uuid
+  bookingId        String       @map("booking_id") @db.Uuid
+  paymentId        String       @map("payment_id") @db.Uuid
+  amount           Decimal      @db.Decimal(10, 2)
+  status           RefundStatus @default(INITIATED)
+  razorpayRefundId String?      @unique @map("razorpay_refund_id") @db.VarChar(100)
+  reason           String?
+  refundedAt       DateTime?    @map("refunded_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([paymentId])
+  @@index([status])
+  @@map("refunds")
+}
