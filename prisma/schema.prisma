@@ -73,7 +73,8 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  bookings Booking[]
+  bookings    Booking[]
+  lockedSeats Seat[]    @relation("SeatLockedByUser")
 
   @@map("users")
 }
@@ -142,6 +143,8 @@ model Flight {
   firstClassFare     Decimal?     @map("first_class_fare") @db.Decimal(10, 2)
   stops              Int          @default(0)
   status             FlightStatus @default(SCHEDULED)
+  // Denormalized inventory counters for fast flight search; must be updated
+  // atomically inside the same DB transaction as Seat status changes.
   totalSeats         Int          @map("total_seats")
   availableSeats     Int          @map("available_seats")
   createdAt          DateTime     @default(now()) @map("created_at")
@@ -173,12 +176,14 @@ model Seat {
   createdAt      DateTime   @default(now()) @map("created_at")
   updatedAt      DateTime   @updatedAt @map("updated_at")
 
-  flight     Flight      @relation(fields: [flightId], references: [id], onDelete: Cascade)
-  passengers Passenger[]
+  flight       Flight     @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  lockedByUser User?      @relation("SeatLockedByUser", fields: [lockedByUserId], references: [id], onDelete: SetNull)
+  passenger    Passenger?
 
   @@unique([flightId, seatNumber])
   @@index([flightId, status])
   @@index([flightId, cabinClass, status])
+  @@index([lockedByUserId])
   @@map("seats")
 }
 
@@ -212,7 +217,7 @@ model Booking {
 model Passenger {
   id             String   @id @default(uuid()) @db.Uuid
   bookingId      String   @map("booking_id") @db.Uuid
-  seatId         String?  @map("seat_id") @db.Uuid
+  seatId         String?  @unique @map("seat_id") @db.Uuid
   firstName      String   @map("first_name") @db.VarChar(100)
   lastName       String   @map("last_name") @db.VarChar(100)
   age            Int?
@@ -225,9 +230,7 @@ model Passenger {
   booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   seat    Seat?   @relation(fields: [seatId], references: [id], onDelete: SetNull)
 
-  @@unique([bookingId, seatId])
   @@index([bookingId])
-  @@index([seatId])
   @@map("passengers")
 }
 
